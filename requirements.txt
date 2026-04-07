@@ -1,0 +1,25 @@
+# Noha Phase 1 — Dependencies
+# Install with:  pip install -r requirements.txt
+#
+# Note: faster-whisper will download model weights on first run (base ~150 MB).
+# For GPU acceleration, install: pip install faster-whisper[cuda]
+# and set device="cuda" / compute_type="float16" in whisper_engine.py.
+
+# --- Audio capture ---
+sounddevice>=0.4.6          # cross-platform PortAudio wrapper (mic streaming)
+
+# --- Voice Activity Detection ---
+webrtcvad-wheels>=2.0.14    # webrtcvad pre-built binary for Windows (avoids C build)
+
+# --- Speech Recognition ---
+faster-whisper>=1.0.0       # CTranslate2-based Whisper (fast CPU + GPU inference)
+
+# --- Windows Volume Control ---
+pycaw>=20230407             # Windows Audio Session API (IAudioEndpointVolume)
+comtypes>=1.2.1             # COM interop required by pycaw
+
+# --- Core utilities (usually pre-installed but pinned for reproducibility) ---
+numpy>=1.24.0
+
+# --- YouTube playback control (keyboard automation) ---
+pyautogui>=0.9.54           # press() sends keyboard events to focused window

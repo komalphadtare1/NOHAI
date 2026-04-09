@@ -432,6 +432,12 @@ def _open_app_already_running_route(
     return ""   # empty string → caller returns "That's already open." message
 
 
+def _music_in_editor_route(
+    snap: ContextSnapshot, action: str, params: str, ctx: "ContextManager"
+) -> str:
+    return _music_prefer_spotify(snap, action, params, ctx)
+
+
 # Registry — evaluated in order; first match wins
 CONTEXT_RULES: list[ContextRule] = [
     ContextRule(
@@ -455,12 +461,6 @@ CONTEXT_RULES: list[ContextRule] = [
         rewrite   = _web_search_in_browser_route,
     ),
 ]
-
-
-def _music_in_editor_route(
-    snap: ContextSnapshot, action: str, params: str, ctx: "ContextManager"
-) -> str:
-    return _music_prefer_spotify(snap, action, params, ctx)
 
 
 def apply_context_rules(

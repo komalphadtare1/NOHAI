@@ -49,7 +49,8 @@ from typing import Any
 
 logger = logging.getLogger("noha.config_manager")
 
-_CONFIG_PATH = Path(__file__).parent.parent.parent / "config" / "settings.json"
+ROOT_DIR = Path(__file__).parent.parent.parent
+_CONFIG_PATH = ROOT_DIR / "config" / "settings.json"
 
 # Keys that cannot be disabled via voice command
 PROTECTED_KEYS: frozenset[str] = frozenset({
@@ -93,6 +94,7 @@ _DEFAULTS: dict[str, Any] = {
     "ai_context_turns":     5,         # number of past turns to include
     "ai_timeout_sec":       30.0,      # max seconds to wait for LLM response
     "shutdown_timeout_sec": 2.0,       # Phase 9: seconds to wait for "Goodbye"
+    "first_run":            True,      # Phase 10: track first-time launch experience
 }
 
 

@@ -95,52 +95,32 @@ _DISMISS_PHRASES = frozenset({"no", "nope", "nah", "cancel", "skip", "ignore", "
 class ProcessingPipeline:
     """
     Single-threaded pipeline: audio -> transcribe -> execute.
-
-    Phase 10 addition: intercepts yes/no before routing to skills so the
-    user can confirm or dismiss a pending proactive suggestion naturally.
+    Handles suggestions, recovery, safety, and context awareness.
     """
 
-    def __init__(self, audio_queue, whisper, executor, stop_event,
-                 ui_queue=None, suggestion_eng=None):
+    def __init__(
+        self,
+        audio_queue: queue.Queue,
+        whisper: "WhisperEngine",
+        executor: "SkillExecutor",
+        stop_event: threading.Event,
+        ui_queue: queue.Queue = None,
+        suggestion_eng=None,
+        context_manager=None,
+    ) -> None:
         self._audio_queue    = audio_queue
         self._whisper        = whisper
         self._executor       = executor
         self._stop_event     = stop_event
         self._ui_queue       = ui_queue
-        self._suggestion_eng = suggestion_eng  # SuggestionEngine ref
+        self._suggestion_eng = suggestion_eng
+        self._ctx_mgr        = context_manager
+
         self.running         = True
         self._state          = PipelineState.IDLE
         self._last_text      = ""
         self._last_time      = 0.0
         self._thread         = None
-
-    def start(self) -> None:
-        self.running = True
-        self._thread = threading.Thread(target=self._run, name="noha-pipeline", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self.running = False
-
-    def __init__(
-        self,
-        whisper_engine: "WhisperEngine",
-        executor:       "SkillExecutor",
-        ui_queue:       "queue.Queue",
-        context_manager: "context_manager",
-    ) -> None:
-        self._whisper  = whisper_engine
-        self._executor = executor
-        self._ui_queue = ui_queue
-        self._ctx_mgr  = context_manager
-        
-        from noha.core.suggestion_engine import suggestion_engine
-        self._suggestion_eng = suggestion_engine
-
-        self._state      = PipelineState.IDLE
-        self._last_text  = ""
-        self._last_time  = 0.0
-
         self._pending_safety_cmd = None
 
         # First run experience
@@ -154,8 +134,27 @@ class ProcessingPipeline:
         else:
             self._root_startup_msg = None
 
-    def run(self, stop_event: threading.Event) -> None:
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self.running = True
+        self._thread = threading.Thread(target=self._run, name="noha-pipeline", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.running = False
+        self._stop_event.set()
+
+    def is_alive(self) -> bool:
+        return self._thread and self._thread.is_alive()
+
+    def restart(self) -> None:
+        logger.warning("Pipeline checking restart...")
+        self.start()
+
+    def _run(self) -> None:
         """Main loop: listens, processes, speaks, repeats."""
+        logger.info("ProcessingPipeline loop begin.")
         self._set_state(PipelineState.LISTENING)
         
         if self._root_startup_msg:
@@ -164,12 +163,15 @@ class ProcessingPipeline:
             self._root_startup_msg = None
 
         from noha.core.usage_tracker import usage_tracker
-        from noha.core.history_manager import command_tracker
         from noha.core.learning_manager import learning
 
-        while not stop_event.is_set():
-            pcm_bytes = self._whisper.listen()
-            if not pcm_bytes:
+        while not self._stop_event.is_set() and self.running:
+            try:
+                pcm_bytes = self._audio_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            except Exception as exc:
+                logger.error("Pipeline: unexpected queue error: %s", exc, exc_info=True)
                 continue
                 
             self._set_state(PipelineState.PROCESSING)
@@ -217,7 +219,7 @@ class ProcessingPipeline:
                         self._emit_response("Got it, executing now.")
                         response = self._executor.execute(resolved_cmd)
                         command_tracker.record(resolved_cmd)
-                        self._ctx_mgr.record_action(resolved_cmd)
+                        if self._ctx_mgr: self._ctx_mgr.record_action(resolved_cmd)
                         learning.observe(resolved_cmd)
                         usage_tracker.record_command("recovery")
                         self._emit_response(response)
@@ -255,7 +257,7 @@ class ProcessingPipeline:
             try:
                 response = self._executor.execute(text)
                 command_tracker.record(text)
-                self._ctx_mgr.record_action(text)
+                if self._ctx_mgr: self._ctx_mgr.record_action(text)
                 usage_tracker.record_command("pipeline")
                 learning.observe(text)
                 self._emit_response(response)
@@ -268,6 +270,7 @@ class ProcessingPipeline:
 
         self._set_state(PipelineState.IDLE)
         self._emit(ShutdownEvent())
+        logger.info("ProcessingPipeline loop end.")
 
     def _set_state(self, state: PipelineState) -> None:
         if state == self._state: return
@@ -408,12 +411,13 @@ def main() -> None:
     # ---- Listener + Pipeline ----
     listener = AudioListener()
     pipeline = ProcessingPipeline(
-        audio_queue    = listener.audio_queue,
-        whisper        = whisper,
-        executor       = executor,
-        stop_event     = stop_event,
-        ui_queue       = ui_queue,
-        suggestion_eng = suggestion_engine,
+        audio_queue     = listener.audio_queue,
+        whisper         = whisper,
+        executor        = executor,
+        stop_event      = stop_event,
+        ui_queue        = ui_queue,
+        suggestion_eng  = suggestion_engine,
+        context_manager = context_manager,
     )
     listener._state_callback = (
         lambda s: pipeline._set_state(PipelineState.RECORDING)
